@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stellar/go-stellar-sdk/strkey"
 
 	"github.com/soroworks/soroprobe/internal/abi"
 	"github.com/soroworks/soroprobe/internal/health"
@@ -244,6 +247,10 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		u32v := uint32(v) //nolint:gosec // G115: bounded by ParseUint(,10,32)
 		checkReq.MaxWriteBytes = &u32v
 	}
+	if err := checkOptionParams(query, &checkReq); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 
 	result, err := s.prober.Check(r.Context(), checkReq)
 	if err != nil {
@@ -255,6 +262,48 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	// body is returned with 200 and callers read "ok". Returning 5xx here would
 	// conflate an unhealthy contract with a broken service.
 	writeJSON(w, http.StatusOK, result)
+}
+
+// checkOptionParams reads the check options that POST /v1/checks and the CLI
+// already accept: headroom, rent_payer with extend_ledgers, and
+// upgradeability. Malformed values are a 400 rather than silently ignored,
+// because a typo in a query string would otherwise run a different check
+// than the caller asked for and still answer 200.
+func checkOptionParams(query url.Values, req *probe.CheckRequest) error {
+	if raw := query.Get("headroom"); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		// A call cannot use more than all of a network limit, so anything
+		// above 100 could never warn; zero and below mean "not set" to the
+		// prober, which would quietly fall back to the default.
+		if err != nil || math.IsNaN(v) || v <= 0 || v > 100 {
+			return fmt.Errorf("headroom must be a percentage greater than 0 and at most 100, got %q", raw)
+		}
+		req.HeadroomPercent = v
+	}
+	if payer := query.Get("rent_payer"); payer != "" {
+		if !strkey.IsValidEd25519PublicKey(payer) {
+			return fmt.Errorf("rent_payer must be an account address (G...), got %q", payer)
+		}
+		req.RentPayer = payer
+	}
+	if raw := query.Get("extend_ledgers"); raw != "" {
+		if req.RentPayer == "" {
+			return errors.New("extend_ledgers prices the rent_payer extension, so it needs rent_payer")
+		}
+		v, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || v == 0 {
+			return fmt.Errorf("extend_ledgers must be a positive number of ledgers, got %q", raw)
+		}
+		req.ExtendLedgers = uint32(v) //nolint:gosec // G115: bounded by ParseUint(,10,32)
+	}
+	if raw := query.Get("upgradeability"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("upgradeability must be true or false, got %q", raw)
+		}
+		req.Upgradeability = v
+	}
+	return nil
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
