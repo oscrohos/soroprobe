@@ -115,21 +115,25 @@ func TestCheckEndpointRejectsBadOptionValues(t *testing.T) {
 	t.Parallel()
 
 	payer := keypair.MustRandom().Address()
-	cases := map[string]string{
-		"headroom=abc":                           "headroom",
-		"headroom=0":                             "headroom",
-		"headroom=-5":                            "headroom",
-		"headroom=101":                           "headroom",
-		"headroom=NaN":                           "headroom",
-		"rent_payer=GNOTANACCOUNT":               "rent_payer",
-		"rent_payer=" + stellartest.WasmContract: "rent_payer",
-		"extend_ledgers=1000":                    "needs rent_payer",
-		"rent_payer=" + payer + "&extend_ledgers=0":   "extend_ledgers",
-		"rent_payer=" + payer + "&extend_ledgers=-1":  "extend_ledgers",
-		"rent_payer=" + payer + "&extend_ledgers=5e9": "extend_ledgers",
-		"upgradeability=yes":                          "upgradeability",
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"headroom=abc", "headroom"},
+		{"headroom=0", "headroom"},
+		{"headroom=-5", "headroom"},
+		{"headroom=101", "headroom"},
+		{"headroom=NaN", "headroom"},
+		{"rent_payer=GNOTANACCOUNT", "rent_payer"},
+		{"rent_payer=" + stellartest.WasmContract, "rent_payer"},
+		{"extend_ledgers=1000", "needs rent_payer"},
+		{"rent_payer=" + payer + "&extend_ledgers=0", "extend_ledgers"},
+		{"rent_payer=" + payer + "&extend_ledgers=-1", "extend_ledgers"},
+		{"rent_payer=" + payer + "&extend_ledgers=5e9", "extend_ledgers"},
+		{"upgradeability=yes", "upgradeability"},
 	}
-	for query, want := range cases {
+	for _, tc := range cases {
+		query, want := tc.query, tc.want
 		var body struct {
 			Error string `json:"error"`
 		}
